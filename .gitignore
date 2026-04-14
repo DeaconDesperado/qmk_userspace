@@ -1,0 +1,5 @@
+.build/
+*.bin
+*.hex
+*.uf2
+.claude/
