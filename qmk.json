@@ -1,6 +1,8 @@
 {
     "userspace_version": "1.1",
     "build_targets": [
-        ["neo/neoergo_trimode", "deacondesperado"]
+        ["neo/neoergo_trimode", "deacondesperado"],
+        ["kbdfans/maja", "deacondesperado"],
+        ["keychron/q0/base", "deacondesperado"]
     ]
 }
