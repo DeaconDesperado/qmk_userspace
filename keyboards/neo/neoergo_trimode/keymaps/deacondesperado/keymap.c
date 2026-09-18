@@ -11,12 +11,16 @@ extern uint8_t *md_getp_state(void);
 enum layers {
     MAC_B,
     MAC_FN,
+    MAC_NAV,
 };
 
 enum custom_keycodes {
     KC_SLEEP_NOW = SAFE_RANGE,
     KC_LED_ID,  // LED identification mode toggle
+    NAV_THUMB,
 };
+
+#define NAV_THUMB_MODS (MOD_BIT(KC_LCTL) | MOD_BIT(KC_LALT))
 
 // LED identification mode state
 static bool led_id_mode = false;
@@ -29,6 +33,11 @@ static bool blink_slow = true;
 // Leader key state tracking
 static bool leader_key_held = false;
 
+// Ctrl+Alt on hold; arm the one-shot navigation layer on tap.
+static bool     nav_thumb_down;
+static bool     nav_thumb_interrupted;
+static uint16_t nav_thumb_timer;
+
 // clang-format off
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
     [MAC_B] = LAYOUT(
@@ -36,7 +45,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_PGUP, KC_TAB,  KC_Q,    KC_W,    KC_E,    KC_R,    KC_T,    KC_Y,    KC_U,    KC_I,    KC_O,    KC_P,    KC_LBRC, KC_RBRC, KC_BSLS,
         KC_PGDN, KC_ESC, KC_A,    KC_S,    KC_D,    KC_F,    KC_G,    KC_H,    KC_J,    KC_K,    KC_L,    KC_SCLN, KC_QUOT,          KC_ENT,
      KC_HOME, KC_LSFT, KC_NUBS, KC_Z,    KC_X,    KC_C,    KC_V,    KC_B,    MO(MAC_FN),    KC_N,    KC_M,    KC_COMM, KC_DOT,  KC_SLSH, KC_UP,   KC_RSFT,
-                 KC_LCTL, KC_LALT,                            KC_LALT, KC_LGUI,  KC_SPC,  KC_RCTL,                            KC_LEFT, KC_DOWN, KC_RGHT
+                 KC_LCTL, NAV_THUMB,                          KC_LALT, KC_LGUI,  KC_SPC,  KC_RCTL,                            KC_LEFT, KC_DOWN, KC_RGHT
     ),
 
     [MAC_FN] = LAYOUT(
@@ -45,13 +54,46 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,          _______,
         KC_END, _______, _______, RM_TOGG, RM_NEXT, RM_PREV, RM_HUEU, RM_HUED, RM_HUED, RM_SPDU, RM_SPDD, RM_VALU, RM_VALD, _______, _______, _______,
                  _______, _______,                          _______, _______, _______, _______,                            _______, _______, QK_BOOTLOADER
+    ),
+
+    /* Tap NAV_THUMB, then use H/L for tabs or K/J for Zellij panes. */
+    [MAC_NAV] = LAYOUT(
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        _______, _______, _______, _______, _______, _______, _______, KC_END,   KC_PGDN, KC_PGUP, KC_HOME, _______, _______,          _______,
+        _______, _______, _______, _______, _______, _______, _______, _______, _______,    _______, _______, _______, _______, _______, _______, _______,
+                 _______, _______,                          _______, _______, _______, _______,                            _______, _______, _______
     )
 };
 
 // clang-format on
 
 bool process_record_user(uint16_t keycode, keyrecord_t *record) {
+    if (nav_thumb_down && keycode != NAV_THUMB && record->event.pressed) {
+        nav_thumb_interrupted = true;
+    }
+
     switch (keycode) {
+        case NAV_THUMB:
+            if (record->event.pressed) {
+                nav_thumb_down        = true;
+                nav_thumb_interrupted = false;
+                nav_thumb_timer       = timer_read();
+
+                // Send Ctrl+Alt chords (including AeroSpace) without delay.
+                register_mods(NAV_THUMB_MODS);
+            } else {
+                unregister_mods(NAV_THUMB_MODS);
+
+                bool was_tap = !nav_thumb_interrupted && timer_elapsed(nav_thumb_timer) < TAPPING_TERM;
+                nav_thumb_down = false;
+
+                if (was_tap) {
+                    set_oneshot_layer(MAC_NAV, ONESHOT_START);
+                    clear_oneshot_layer_state(ONESHOT_PRESSED);
+                }
+            }
+            return false;
         case KC_SLEEP_NOW:
             if (record->event.pressed) {
                 // Force keyboard into sleep mode immediately

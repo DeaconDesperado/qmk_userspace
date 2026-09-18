@@ -7,7 +7,18 @@ enum layers {
     _BASE,
     _FN1,
     _FN2,
+    _NAV,
 };
+
+enum custom_keycodes {
+    NAV_THUMB = SAFE_RANGE,
+};
+
+#define NAV_THUMB_MODS (MOD_BIT(KC_LCTL) | MOD_BIT(KC_LALT))
+
+static bool     nav_thumb_down;
+static bool     nav_thumb_interrupted;
+static uint16_t nav_thumb_timer;
 
 // clang-format off
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
@@ -23,7 +34,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
      * |       |  |---------+-----+-----+-----+-----+-----|       |-----+-----+-----+-----+-----+-----------+--|  |       |
      * |       |  | LShift    |  Z  |  X  |  C  |  V  |  B  | FN1 |  N  |  M  |  ,  |  .  |  /  | RShift  |Up|  |       |
      *  `------'  `-----------+-----+-----+-----+-----+-----|-----|-----+-----+-----+-----+-----------+--+--+--'  `-------'
-     *                        | LCtl  | LAlt  |  LGui   |LCtl | Space       | FN2   |            |Lf|Dn|Rt|
+     *                        | LCtl  | LAlt  |  LGui   | Nav | Space       | FN2   |            |Lf|Dn|Rt|
      *                        `-------+-------+---------+-----+-------------+-------'            `--+--+--'
      */
     [_BASE] = LAYOUT(
@@ -31,7 +42,7 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         KC_TAB,  KC_Q,    KC_W,    KC_E,    KC_R,    KC_T,                KC_Y,    KC_U,    KC_I,    KC_O,    KC_P,    KC_LBRC, KC_RBRC, KC_BSLS, KC_PGUP,
         KC_ESC,  KC_A,    KC_S,    KC_D,    KC_F,    KC_G,                KC_H,    KC_J,    KC_K,    KC_L,    KC_SCLN, KC_QUOT,          KC_ENT,  KC_PGDN,
         KC_LSFT, KC_Z,    KC_X,    KC_C,    KC_V,    KC_B,    MO(_FN1),  KC_N,    KC_M,    KC_COMM, KC_DOT,  KC_SLSH, KC_RSFT, KC_UP,
-        KC_LCTL,          KC_LALT, KC_LGUI,          LCTL(KC_LALT),       KC_SPC,           MO(_FN2),                  KC_LEFT, KC_DOWN, KC_RGHT
+        KC_LCTL,          KC_LALT, KC_LGUI,          NAV_THUMB,           KC_SPC,           MO(_FN2),                  KC_LEFT, KC_DOWN, KC_RGHT
     ),
 
     /*
@@ -64,5 +75,49 @@ const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
         _______, _______, _______, _______, _______, _______, _______,    _______, _______, KC_F7,   KC_F8,   _______, LGUI(RALT(KC_R)), _______,
         _______,          _______, _______,          _______,             _______,          _______,                    _______, _______, _______
     ),
+
+    /*
+     * One-shot Zellij navigation layer
+     *
+     * Tap NAV_THUMB, then use H/L for tabs or K/J for panes.
+     * The keycodes preserve the bindings in the existing Zellij config.
+     */
+    [_NAV] = LAYOUT(
+        _______, _______, _______, _______, _______, _______, _______,    _______, _______, _______, _______, _______, _______, _______, _______,
+        _______, _______, _______, _______, _______, _______,             _______, _______, _______, _______, _______, _______, _______, _______, _______,
+        _______, _______, _______, _______, _______, _______,             KC_END,   KC_PGDN, KC_PGUP, KC_HOME, _______, _______,    _______, _______,
+        _______, _______, _______, _______, _______, _______, _______,    _______, _______, _______, _______, _______, _______, _______,
+        _______,          _______, _______,          _______,             _______,          _______,                    _______, _______, _______
+    ),
 };
 // clang-format on
+
+bool process_record_user(uint16_t keycode, keyrecord_t *record) {
+    if (nav_thumb_down && keycode != NAV_THUMB && record->event.pressed) {
+        nav_thumb_interrupted = true;
+    }
+
+    if (keycode == NAV_THUMB) {
+        if (record->event.pressed) {
+            nav_thumb_down        = true;
+            nav_thumb_interrupted = false;
+            nav_thumb_timer       = timer_read();
+
+            // Preserve the original Ctrl+Alt behavior without delaying chords.
+            register_mods(NAV_THUMB_MODS);
+        } else {
+            unregister_mods(NAV_THUMB_MODS);
+
+            bool was_tap = !nav_thumb_interrupted && timer_elapsed(nav_thumb_timer) < TAPPING_TERM;
+            nav_thumb_down = false;
+
+            if (was_tap) {
+                set_oneshot_layer(_NAV, ONESHOT_START);
+                clear_oneshot_layer_state(ONESHOT_PRESSED);
+            }
+        }
+        return false;
+    }
+
+    return true;
+}
